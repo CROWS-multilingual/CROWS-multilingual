@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crows-multilingual"
+version = "0.1.0"
+description = "Standalone multilingual audio validation with cached embeddings and synthetic risk models"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "numpy>=1.26,<2", "scipy>=1.12,<2", "soundfile>=0.12,<1",
+  "librosa>=0.10.2,<0.12", "soxr>=0.3", "imageio-ffmpeg>=0.5,<1",
+  "torch==2.5.1", "torchaudio==2.5.1", "speechbrain==1.0.3",
+  "huggingface-hub>=0.34,<1", "transformers>=4.44,<4.50",
+  "openai-whisper==20250625", "sentence-transformers>=3.3,<4",
+  "jiwer>=4,<5", "pycountry>=24.6", "platformdirs>=4", "filelock>=3.16",
+  "openai>=1.60,<3", "google-cloud-translate>=3.19,<4",
+  "nemo-text-processing==1.2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "build>=1", "ruff>=0.9"]
+
+[project.scripts]
+crows-multilingual = "crows_multilingual.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+crows_multilingual = ["assets/*.json", "assets/synthetic/*.json", "assets/synthetic/*.npz", "assets/synthetic/*.joblib"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: requires downloaded neural model weights", "fst: requires native NeMo/Pynini normalization"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+exclude = ["src/crows_multilingual/_vendor/*"]
+select = ["E4", "E7", "E9", "F"]

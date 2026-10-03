@@ -1,0 +1,82 @@
+{
+  "ok": true,
+  "python": "3.11.16",
+  "python_executable": ".venv/bin/python",
+  "dependencies": {
+    "numpy": {
+      "ok": true,
+      "version": "1.26.4"
+    },
+    "scipy": {
+      "ok": true,
+      "version": "1.17.1"
+    },
+    "soundfile": {
+      "ok": true,
+      "version": "0.14.0"
+    },
+    "librosa": {
+      "ok": true,
+      "version": "0.11.0"
+    },
+    "torch": {
+      "ok": true,
+      "version": "2.5.1"
+    },
+    "torchaudio": {
+      "ok": true,
+      "version": "2.5.1"
+    },
+    "speechbrain": {
+      "ok": true,
+      "version": "1.0.3"
+    },
+    "transformers": {
+      "ok": true,
+      "version": "4.49.0"
+    },
+    "huggingface-hub": {
+      "ok": true,
+      "version": "0.36.2"
+    },
+    "openai-whisper": {
+      "ok": true,
+      "version": "20250625"
+    },
+    "sentence-transformers": {
+      "ok": true,
+      "version": "3.4.1"
+    },
+    "jiwer": {
+      "ok": true,
+      "version": "4.0.0"
+    },
+    "openai": {
+      "ok": true,
+      "version": "2.54.0"
+    },
+    "google-cloud-translate": {
+      "ok": true,
+      "version": "3.28.0"
+    },
+    "nemo-text-processing": {
+      "ok": true,
+      "version": "1.2.0"
+    },
+    "pynini": {
+      "ok": true,
+      "version": "2.1.6.post1"
+    }
+  },
+  "ffmpeg": {
+    "ok": true,
+    "filepath": "bundled imageio-ffmpeg binary"
+  },
+  "cache_dir": "OS user cache / crows-multilingual (or CROWS_CACHE_DIR)",
+  "credentials": {
+    "openai_configured": false,
+    "google_translate_configured": false
+  },
+  "asr_backend": "auto",
+  "local_whisper_model": "large-v2"
+}

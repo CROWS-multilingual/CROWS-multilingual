@@ -1,0 +1,4 @@
+include README.md setup.sh requirements.lock.txt .env.example
+recursive-include docs *.md *.json
+recursive-include examples *.py *.json
+recursive-include tests *.py

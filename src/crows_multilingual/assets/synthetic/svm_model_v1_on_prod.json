@@ -1,0 +1,73 @@
+{
+  "version": "svm_v1",
+  "features": [
+    "high_band_entropy",
+    "high_band_grid",
+    "jitter",
+    "shimmer",
+    "cpps",
+    "breath_pause",
+    "phase",
+    "modulation",
+    "room_tone"
+  ],
+  "threshold": 0.568,
+  "label_map": {
+    "real": 0,
+    "df": 1
+  },
+  "positive_class": "df",
+  "hyperparameters": {
+    "kernel": "rbf",
+    "C": 1.0,
+    "gamma": 0.1
+  },
+  "selection_metric": "val_AUC",
+  "standardisation": {
+    "high_band_entropy": {
+      "mu": 0.7937008691484166,
+      "sigma": 0.07734775258832013
+    },
+    "high_band_grid": {
+      "mu": 0.16789626219538853,
+      "sigma": 0.07609585411966922
+    },
+    "jitter": {
+      "mu": 0.01712118833661707,
+      "sigma": 0.012177881860423153
+    },
+    "shimmer": {
+      "mu": 0.45981307743213323,
+      "sigma": 0.17058673024824134
+    },
+    "cpps": {
+      "mu": 22.702044484583,
+      "sigma": 2.377223466677968
+    },
+    "breath_pause": {
+      "mu": 6.555882244819516,
+      "sigma": 7.12956162232043
+    },
+    "phase": {
+      "mu": 0.1916911618094163,
+      "sigma": 0.07182936719277537
+    },
+    "modulation": {
+      "mu": 2.6898368452081045,
+      "sigma": 0.4459735658985425
+    },
+    "room_tone": {
+      "mu": 0.00960722071759077,
+      "sigma": 0.007907186247738587
+    }
+  },
+  "platt": {
+    "A": 3.326641428158123,
+    "B": 0.4932937902964758
+  },
+  "metrics": {
+    "train_AUC": 0.9927757799687815,
+    "val_AUC": 0.9686458995549905,
+    "val_accuracy_at_threshold": 0.9429590017825312
+  }
+}
