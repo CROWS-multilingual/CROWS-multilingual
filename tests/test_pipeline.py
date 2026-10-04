@@ -54,7 +54,7 @@ def fake_processor(tmp_path, strict=False):
         calls["metrics"] += 1
         assert reference == "English: reference prompt"
         assert hypothesis == "English: generated transcript"
-        return {"wer": 2.0, "cer": 1.5, "wer_bounded": 1.0, "cer_bounded": 1.0, "semantic_similarity": .7}
+        return {"wer": 2.0, "cer": 1.5, "wer_bounded": 1.0, "cer_bounded": 1.0, "semantic_score": .7}
 
     p.speaker_embedder = SimpleNamespace(cache_identity="speaker-v1", embed=embed)
     p.lid_ensemble = SimpleNamespace(cache_identity="lid-v1", predict=lid)
@@ -142,7 +142,7 @@ def test_seed_computed_once_across_workers(tmp_path):
 def test_undefined_required_metric_is_partial(tmp_path, audio_pair):
     p, _ = fake_processor(tmp_path)
     p.text_metrics.compare = lambda *args: {"wer": None, "cer": None, "wer_bounded": None,
-                                           "cer_bounded": None, "semantic_similarity": .5}
+                                           "cer_bounded": None, "semantic_score": .5}
     result = p.analyze(*audio_pair, "en", "reference prompt", "profile-1")
     assert result["status"] == "partial"
     assert any(error["type"] == "UndefinedTextMetrics" for error in result["errors"])

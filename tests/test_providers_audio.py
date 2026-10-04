@@ -99,7 +99,7 @@ def test_google_json_credentials_and_configured_timeout(monkeypatch):
     assert observed[0]["timeout"] == 12.0
 
 
-def test_whisper_api_chunking_model_and_language_without_reference_bias(tmp_path, monkeypatch):
+def test_whisper_api_whole_file_ffmpeg_conversion_and_source_parameters(tmp_path, monkeypatch):
     audio = tmp_path / "long.wav"
     sf.write(audio, np.zeros(301 * 16000, dtype=np.float32), 16000)
     transcriber = WhisperTranscriber(Config(asr_backend="openai"))
@@ -109,14 +109,66 @@ def test_whisper_api_chunking_model_and_language_without_reference_bias(tmp_path
         file = kwargs.pop("file")
         assert file.closed is False
         assert Path(file.name).stat().st_size < 25_000_000
+        info = sf.info(file.name)
+        assert info.samplerate == 16000 and info.channels == 1 and info.subtype == "PCM_16"
+        assert info.duration == 301
         calls.append(kwargs)
-        return SimpleNamespace(text=f"part {len(calls)}")
+        return SimpleNamespace(text=" full transcript ")
 
     transcriber._client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
     monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder")
-    response = transcriber.transcribe(audio, "hi")
-    assert response["text"] == "part 1 part 2"
-    assert response["chunk_count"] == 2
+    response = transcriber.transcribe(audio, "hi-IN")
+    assert response["text"] == " full transcript "
+    assert response["chunk_count"] == 1
+    assert calls == [{"model": "whisper-1", "language": "hi"}]
     assert all(call["model"] == "whisper-1" and call["language"] == "hi" for call in calls)
     assert all("prompt" not in call for call in calls)
     assert not list(tmp_path.glob("chunk-*.wav"))
+
+
+def test_whisper_retries_rewind_whole_upload_and_backoff(tmp_path, monkeypatch):
+    from crows_multilingual import providers
+
+    audio = tmp_path / 'recording.wav'
+    sf.write(audio, np.zeros(16000), 16000)
+    transcriber = WhisperTranscriber(Config(asr_backend='openai', whisper_max_retries=2))
+    uploads, delays, paths = [], [], []
+
+    def create(**kwargs):
+        paths.append(Path(kwargs['file'].name))
+        uploads.append(kwargs['file'].read())
+        if len(uploads) < 3:
+            raise RuntimeError('temporary failure')
+        return SimpleNamespace(text='transcript')
+
+    transcriber._client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-placeholder')
+    monkeypatch.setattr(providers.time, 'sleep', delays.append)
+    monkeypatch.setattr(providers.random, 'uniform', lambda low, high: high)
+    assert transcriber.transcribe(audio, 'mr')['text'] == 'transcript'
+    assert uploads[0] == uploads[1] == uploads[2] and uploads[0].startswith(b'RIFF')
+    assert delays == pytest.approx([1.1, 2.2])
+    assert not paths[0].exists()
+
+
+def test_whisper_final_failure_propagates_and_cleans_upload(tmp_path, monkeypatch):
+    from crows_multilingual import providers
+
+    audio = tmp_path / 'recording.wav'
+    sf.write(audio, np.zeros(16000), 16000)
+    transcriber = WhisperTranscriber(Config(asr_backend='openai', whisper_max_retries=1,
+                                          whisper_base_delay=10, whisper_max_delay=2))
+    paths, delays = [], []
+
+    def create(**kwargs):
+        paths.append(Path(kwargs['file'].name))
+        raise RuntimeError('API failure')
+
+    transcriber._client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create)))
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-placeholder')
+    monkeypatch.setattr(providers.time, 'sleep', delays.append)
+    monkeypatch.setattr(providers.random, 'uniform', lambda low, high: 0)
+    with pytest.raises(RuntimeError, match='API failure'):
+        transcriber.transcribe(audio, 'mr')
+    assert len(paths) == 2 and delays == [2]
+    assert not paths[0].exists()

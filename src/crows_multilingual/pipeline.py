@@ -77,7 +77,7 @@ class CrowsProcessor:
             "predicted_synthetic_risk_scores": None, "predicted_synthetic_risk_verdict": None,
             "reference_english_prompt": None, "hypothesis_transcript_in_target_language": None,
             "hypothesis_transcript_in_english": None, "wer": None, "cer": None,
-            "wer_raw": None, "cer_raw": None, "semantic_similarity": None,
+            "wer_raw": None, "cer_raw": None, "semantic_score": None,
             "audio_metadata": {}, "stages": {}, "errors": [],
             "cache": {"sqlite_filepath": str(self.cache.path), "hits": {}},
         }
@@ -175,8 +175,8 @@ class CrowsProcessor:
             if metrics is not None:
                 result.update(wer=metrics["wer_bounded"], cer=metrics["cer_bounded"],
                               wer_raw=metrics["wer"], cer_raw=metrics["cer"],
-                              semantic_similarity=metrics["semantic_similarity"])
-                if any(result[name] is None for name in ("wer", "cer", "semantic_similarity")):
+                              semantic_score=metrics["semantic_score"])
+                if any(result[name] is None for name in ("wer", "cer", "semantic_score")):
                     result["errors"].append({"stage": "text_metrics", "type": "UndefinedTextMetrics",
                                               "message": "A normalized English reference is empty or a metric is undefined"})
         else:

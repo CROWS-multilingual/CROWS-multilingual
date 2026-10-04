@@ -71,7 +71,7 @@ class TextMetrics:
     ``whisper`` and ``basic`` are explicit alternatives with distinct output
     labels, useful when FST installation is unavailable.
 
-    Model weights, compiled grammars, and NFC text embeddings are cached below
+    Model weights, compiled grammars, and raw text embeddings are cached below
     ``cache_dir``. Libraries/models are loaded only when they are used. The
     first semantic calculation can download public model weights; later calls
     reuse the cache. Set ``semantic_local_only=True`` for offline inference.
@@ -116,6 +116,8 @@ class TextMetrics:
                 "semantic_model_id": self.semantic_model_id,
                 "semantic_model_revision": self.semantic_model_revision,
                 "semantic_scale": "(cosine+1)/2",
+                "semantic_output_schema": "semantic-score-only-v3",
+                "semantic_text_normalization": "none:raw-text-v2",
                 "dependency_versions": versions,
             },
             sort_keys=True,
@@ -126,7 +128,7 @@ class TextMetrics:
         versions = json.loads(self.cache_identity)["dependency_versions"]
         return (
             f"{self.semantic_model_id}@{self.semantic_model_revision}"
-            f"|nfc-normalized-384-v1|sentence-transformers={versions['sentence-transformers']}"
+            f"|raw-text-384-v2|sentence-transformers={versions['sentence-transformers']}"
             f"|torch={versions['torch']}"
         )
 
@@ -301,21 +303,21 @@ class TextMetrics:
 
         ``wer`` and ``cer`` retain the conventional unbounded edit rates.
         ``wer_bounded`` and ``cer_bounded`` cap them at one, matching the
-        collection-time scorer. ``semantic_similarity`` maps cosine to [0, 1]
-        and ``semantic_cosine`` preserves the original cosine. An empty
+        collection-time scorer. ``semantic_score`` maps cosine to [0, 1]
+        using ``(cosine + 1) / 2``. An empty
         normalized reference gives undefined edit rates (``None``); an empty
-        NFC reference also gives undefined semantic similarity.
+        raw reference also gives undefined semantic similarity.
 
-        FST applies to WER/CER. MiniLM sees NFC text with surrounding whitespace
-        removed, following std_v3; it retains semantic punctuation and numbers.
+        FST applies only to WER/CER. MiniLM receives the original strings without
+        Unicode normalization, whitespace trimming, or FST processing.
         """
         reference = self.normalize(reference_english)
         hypothesis = self.normalize(hypothesis_english)
         wer, cer = compute_wer_cer(reference, hypothesis)
-        semantic_reference = unicodedata.normalize("NFC", reference_english).strip()
-        semantic_hypothesis = unicodedata.normalize("NFC", hypothesis_english).strip()
+        semantic_reference = reference_english
+        semantic_hypothesis = hypothesis_english
         cosine = None
-        if semantic_reference:
+        if semantic_reference.strip():
             import numpy as np
 
             ref_vector, hyp_vector = self._semantic_embeddings([semantic_reference, semantic_hypothesis])
@@ -328,14 +330,13 @@ class TextMetrics:
             "cer": cer,
             "wer_bounded": None if wer is None else min(1.0, wer),
             "cer_bounded": None if cer is None else min(1.0, cer),
-            "semantic_similarity": None if cosine is None else (cosine + 1.0) / 2.0,
-            "semantic_cosine": cosine,
+            "semantic_score": None if cosine is None else (cosine + 1.0) / 2.0,
             "normalized_reference_english": reference,
             "normalized_hypothesis_english": hypothesis,
             "normalization_backend": self.normalizer_backend,
             "normalization_language": "en",
             "normalization_version": NORMALIZATION_VERSION,
-            "semantic_text_normalization": "NFC and surrounding whitespace only",
+            "semantic_text_normalization": "none",
             "semantic_model_id": self.semantic_model_id,
             "semantic_model_revision": self.semantic_model_revision,
         }

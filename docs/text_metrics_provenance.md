@@ -51,17 +51,16 @@ the requested [0, 1] output range. Top-level `wer_raw` and `cer_raw`, and the
 nested `text_metrics` record, retain the conventional unbounded rates.
 
 Semantic similarity uses the 384-dimensional
-`sentence-transformers/all-MiniLM-L6-v2` model. Following std_v3, embeddings
-receive NFC text with surrounding whitespace removed, preserving punctuation,
-case, and written numbers. FST only changes the edit-rate inputs. Unit-normalized
-embeddings are compared by cosine; `semantic_cosine` records the value in
-[-1, 1], and `semantic_similarity = (semantic_cosine + 1) / 2` records [0, 1].
+`sentence-transformers/all-MiniLM-L6-v2` model. Embeddings receive the original text with no NFC/FST normalization or
+whitespace trimming, preserving punctuation, case, and written numbers. FST only changes the edit-rate inputs. Unit-normalized
+embeddings are compared by cosine in [-1, 1]; only the standardized
+`semantic_score = (cosine + 1) / 2` is returned, in [0, 1].
 The mapping follows `TextSemanticSimilarityCalculator` in
 `/Users/yash/Projects/experiments/psdn_season1_scores_from_transcripts/audio_validator.py`.
 The newer std_v3 backfill stores raw cosine, despite its `std` column name;
 these two different scales are made explicit in this package.
 
-Weights load lazily and persist in `cache_dir/sentence_transformers`. NFC text
+Weights load lazily and persist in `cache_dir/sentence_transformers`. Raw text
 embeddings persist in `cache_dir/text_embeddings.sqlite3`, keyed by model ID
 and text content hash. Both reference and hypothesis embeddings are cached.
 
@@ -73,7 +72,7 @@ and installed NeMo/pynini/jiwer/sentence-transformers versions so upgrades
 invalidate previous scores.
 The semantic embedding cache also includes sentence-transformers and torch
 versions, preventing stale embeddings after encoder implementation upgrades.
-Empty NFC reference text yields `None` semantic scores; an empty hypothesis is
+Blank reference text yields `None` semantic scores; an empty hypothesis is
 encoded as an empty string, as in the std_v3 calculation. Scores are alignment
 diagnostics downstream of recognition and translation, not native transcript
 ground truth.

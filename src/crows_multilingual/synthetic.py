@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,6 +19,7 @@ import numpy as np
 from scipy.special import expit
 
 from ._vendor import synthetic_features as generator
+from .audio import ffmpeg_executable
 
 SVM_MODEL_SCORE_THRESHOLD_FOR_SPAM = 0.5683
 WEIGHTED_MODEL_SCORE_THRESHOLD_FOR_SPAM = 0.5262
@@ -168,11 +171,19 @@ class SyntheticRiskScorer:
     def analyze(self, audio_filepath: str | Path) -> dict[str, Any]:
         """Analyze a local audio file using the source bypass-refusal pathway.
 
-        Features use min(source rate, 48 kHz), with no loudness normalization.
+        Features use a mono 16 kHz PCM16 WAV converted from the original recording,
+        with no loudness normalization.
         An unavailable feature extraction returns null scores/verdict; decode
         failures raise an actionable exception instead of fabricating scores.
         """
-        loaded = generator.load_audio_dual(audio_filepath, metrics_sr=16_000, synthetic_sr=48_000)
+        with tempfile.TemporaryDirectory(prefix="crows-synthetic-") as tmp:
+            converted = Path(tmp) / "processed.wav"
+            subprocess.run(
+                [ffmpeg_executable(), "-nostdin", "-y", "-i", str(audio_filepath),
+                 "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(converted)],
+                check=True, capture_output=True,
+            )
+            loaded = generator.load_audio_dual(converted, metrics_sr=16_000, synthetic_sr=48_000)
         audio = loaded.synthetic_audio if loaded.synthetic_audio is not None else loaded.metrics_audio
         sr = loaded.synthetic_sr if loaded.synthetic_sr is not None else loaded.metrics_sr
         if len(audio) == 0:

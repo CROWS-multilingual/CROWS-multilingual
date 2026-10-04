@@ -7,7 +7,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import load_audio
 
 SPEAKER_MODEL_ID = "speechbrain/spkrec-ecapa-voxceleb"
 SPEAKER_MODEL_REVISION = "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286"
@@ -94,7 +93,7 @@ class SpeakerEmbedder:
 
     @property
     def cache_identity(self) -> str:
-        return f"{self.model_id}@{self.model_revision}:mono16k:encode_batch:raw192:v1"
+        return f"{self.model_id}@{self.model_revision}:torchaudio-mono16k:first30s:peak-normalized:encode_batch-lengths:raw192:v2"
 
     def load(self) -> None:
         if self.model is None:
@@ -105,16 +104,34 @@ class SpeakerEmbedder:
     def embed(self, audio_filepath: str | Path) -> list[float]:
         import torch
 
-        waveform, sample_rate = load_audio(audio_filepath, target_sr=16000)
-        if sample_rate != 16000:
-            raise ValueError("Speaker encoder requires 16 kHz audio.")
-        if waveform.size == 0 or not np.all(np.isfinite(waveform)):
+        import torchaudio
+        import soundfile as sf
+
+        # Always decode the original recording, independently of Whisper conversion.
+        path = Path(audio_filepath).expanduser().resolve(strict=True)
+        try:
+            waveform, sample_rate = torchaudio.load(str(path))
+        except (RuntimeError, sf.LibsndfileError):
+            # WebM may lack a Torchaudio backend on macOS. Decode the original
+            # at its native rate/channels; keep all preprocessing below identical.
+            from .audio import _decode
+
+            decoded, sample_rate, _ = _decode(path)
+            waveform = torch.from_numpy(decoded.T.copy())
+        if waveform.numel() == 0 or not torch.isfinite(waveform).all():
             raise ValueError("Speaker encoder requires nonempty, finite audio.")
+        if waveform.shape[0] > 1:
+            waveform = waveform.mean(dim=0, keepdim=True)
+        if sample_rate != 16000:
+            waveform = torchaudio.transforms.Resample(sample_rate, 16000)(waveform)
+        waveform = waveform[:, :30 * 16000]
+        waveform = waveform / (waveform.abs().max() + 1e-8)
         self.load()
-        audio = torch.from_numpy(np.asarray(waveform, dtype=np.float32)).unsqueeze(0)
-        audio = audio.to(self.device)
+        audio = waveform.squeeze(0).unsqueeze(0).to(self.device)
+        # A single recording is a batch of one with relative length 1.0.
+        wav_lens = torch.ones(1, device=self.device)
         with torch.inference_mode():
-            embedding = self.model.encode_batch(audio).reshape(-1).detach().cpu().numpy()
+            embedding = self.model.encode_batch(audio, wav_lens).reshape(-1).detach().cpu().numpy()
         if embedding.size != self.embedding_dim or not np.all(np.isfinite(embedding)):
             raise ValueError("ECAPA returned an invalid speaker embedding.")
         return embedding.astype(np.float32).tolist()

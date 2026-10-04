@@ -1,176 +1,151 @@
 # CROWS multilingual
 
-Process an utterance and a seed recording using five inputs. All calculations run from audio and text; no application database, metadata CSV, or neighboring source repository is required at runtime. The three production synthetic models and language-group definitions are bundled in the package.
+Analyze an utterance against a seed voice and reference prompt. The Python API and CLI take five inputs: utterance audio, seed audio, target language, reference prompt, and profile ID. Runtime processing needs no application database or neighboring repository. Production DF classifiers and language groups are bundled; neural weights download once and persist in the cache.
 
-## Quick start
-
-Clone the repository and create the environment. On macOS, install Miniforge first so the setup script can obtain the native FST dependencies; on Linux x86_64, Python 3.11 is sufficient.
+## Install and configure
 
 ```bash
 git clone https://github.com/PSDN-AI/CROWS-multilingual.git
 cd CROWS-multilingual
 ./setup.sh
 source .venv/bin/activate
-crows-multilingual doctor
+```
 
-crows-multilingual analyze \
+Python 3.11–3.12 is supported. On macOS, install Miniforge first: setup creates a private `.runtime` for Python/Pynini and a `.venv` that uses it. Keep both directories together. Linux x86_64 uses Python 3.11 and pip wheels. Other platforms need compatible Pynini/OpenFst dependencies. `requirements.lock.txt` records the verified environment; `python -m pip install .` installs the package into an existing compatible environment.
+
+For hosted transcription and English translation, populate `.env` from `.env.example`:
+
+```bash
+OPENAI_API_KEY=your-key
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/service-account.json
+```
+
+Load it explicitly; the package does not load `.env` automatically:
+
+```bash
+set -a
+source .env
+set +a
+export CROWS_CACHE_DIR="$HOME/Library/Caches/crows-multilingual" # macOS example
+crows-multilingual doctor
+crows-multilingual prefetch --include-local-asr
+```
+
+Prefetch loads speaker ECAPA, VoxLingua ECAPA, Whisper medium LID, MMS1024, MiniLM, English FST grammars, and optionally Whisper large-v2 ASR. Omit `--include-local-asr` when only hosted ASR is needed. Downloads total several GB. `Config.cache_dir` or `CROWS_CACHE_DIR` selects the cache; otherwise the OS user cache is used. Uncached OpenAI/Google calls still require network access.
+
+Google Cloud Translation v2 must be enabled for the credential's project. `GCP_TRANSLATE_CREDENTIALS_JSON`, `GOOGLE_TRANSLATE_CREDENTIALS_JSON`, and `GCP_GOOGLE_TRANSLATE_JSON` also accept a credential-file path or inline service-account JSON. Keep credentials outside Git.
+
+## Run analysis
+
+```bash
+crows-multilingual --verbose analyze \
   --utterance /absolute/path/utterance.webm \
-  --seed /absolute/path/seed.wav \
-  --target-language hi \
-  --reference-prompt 'नमस्ते दुनिया' \
+  --seed /absolute/path/seed.webm \
+  --target-language mr \
+  --reference-prompt-file /absolute/path/reference_prompt.txt \
   --profile-id profile-001 \
   --output result.json
 ```
 
-Use `--reference-prompt-file prompt.txt` for a UTF-8 prompt file. `python -m crows_multilingual` exposes the same CLI. Diagnostics go to stderr; JSON goes to stdout when `--output` is omitted. Add `--verbose` before the subcommand for stage progress. ISO language codes are preferred; supported names and regional codes such as `Hindi`, `English`, and `en-US` are normalized.
-
-The Python API takes the same five inputs:
+Use `--reference-prompt 'text'` instead of a prompt file. ISO codes, supported language names, and regional codes such as `mr-IN` are accepted. `python -m crows_multilingual` exposes the same CLI.
 
 ```python
-from crows_multilingual import CrowsProcessor
+from crows_multilingual import Config, CrowsProcessor
 
-processor = CrowsProcessor()  # Reuse this instance across utterances.
+processor = CrowsProcessor(Config(asr_backend="auto", strict=False))
 result = processor.analyze(
-    utterance_audio_filepath="/absolute/path/utterance.wav",
-    seed_audio_filepath="/absolute/path/seed.wav",
-    target_language="hi",
-    reference_target_language_prompt="नमस्ते दुनिया",
+    utterance_audio_filepath="utterance.webm",
+    seed_audio_filepath="seed.webm",
+    target_language="mr",
+    reference_target_language_prompt="मराठी संदर्भ मजकूर",
     profile_id="profile-001",
 )
 ```
 
-The top-level `crows_multilingual.analyze(...)` convenience function also works. Configuration is optional:
+Reuse the processor to avoid reloading models. `auto` uses OpenAI `whisper-1` when `OPENAI_API_KEY` is set, otherwise local Whisper large-v2. Select `openai`, `local`, or `none` explicitly through `Config.asr_backend` or `--asr-backend`. CPU is the default device; CUDA is supported. Local ASR/LID model names are configurable.
 
-```python
-from pathlib import Path
-from crows_multilingual import Config, CrowsProcessor
+## Audio and text processing
 
-processor = CrowsProcessor(Config(
-    cache_dir=Path("./artifacts"),
-    device="cpu",                  # Explicit CUDA device also supported.
-    asr_backend="auto",            # auto | openai | local | none
-    local_whisper_model="large-v2",
-    lid_whisper_model="medium",
-    normalizer_backend="fst",
-    strict=True,
-))
-```
-
-## Optional environment credentials
-
-```bash
-export OPENAI_API_KEY='your-key'
-export GOOGLE_APPLICATION_CREDENTIALS='/absolute/path/service-account.json'
-# Alternative to GOOGLE_APPLICATION_CREDENTIALS:
-# export GCP_TRANSLATE_CREDENTIALS_JSON='/absolute/path/service-account.json'
-# Inline JSON also works for GCP_TRANSLATE_CREDENTIALS_JSON.
-```
-
-`GOOGLE_TRANSLATE_CREDENTIALS_JSON` and `GCP_GOOGLE_TRANSLATE_JSON` are aliases for the Google JSON variable. Enable Cloud Translation and grant the service account permission to use it. Credentials are read from the environment and are not stored in caches or results. The package does not automatically load `.env` files.
-
-- With `OPENAI_API_KEY`, `auto` transcription uses the OpenAI **`whisper-1`** endpoint. This is the hosted Whisper V2 model; the API does not offer a model literally named `whisper-large`. The reference prompt is not passed to Whisper, to keep transcript comparison independent. Audio is decoded to mono 16 kHz and split into 300-second WAV uploads below the API size limit. [Official OpenAI documentation](https://developers.openai.com/api/reference/python/resources/audio/subresources/transcriptions/methods/create).
-- Without an OpenAI key, `auto` uses genuine local **Whisper large-v2**. Select `--asr-backend openai` to require the API, or `--asr-backend none` to skip transcription. The local model is slower on CPU and initially downloads approximately 3 GB. `--local-whisper-model base` provides a smaller explicit alternative.
-- Google Cloud Translation v2 NMT translates both the reference prompt and the generated hypothesis to English. English input passes through unchanged. Non-English translation requires Google credentials; without them these fields and dependent metrics are `null`, while audio stages still run. Cached translations remain usable without credentials. [Google translation documentation](https://docs.cloud.google.com/translate/docs/translate-text).
-
-`hypothesis_transcript_in_english` translates the **generated transcript**, as clarified in the request.
-
-An API failure with a configured key is reported explicitly. It does not silently switch providers. `result["status"]` is `complete` or `partial`; `errors` and `stages` explain unavailable outputs. `--strict` still saves JSON and SQLite artifacts, but exits with code 2 for partial results. In Python, strict mode raises `PipelineError` with the partial output in `.result`. Invalid inputs exit 1. Non-strict partial results exit 0 with a stderr diagnostic.
-
-## Output and calculation conventions
-
-| Output | Calculation |
+| Stage | Input and preprocessing |
 | --- | --- |
-| `seed_embedding` | Raw 192-dimensional `speechbrain/spkrec-ecapa-voxceleb` vector; cached by seed content and model version. |
-| `seed_embedding_cache_hit` | Whether this call reused a persisted seed vector. |
-| `utterance_embedding` | The same speaker encoder on the utterance. |
-| `anchor_similarity` | Cosine similarity, `[-1, 1]`; larger means closer speakers, matching the inspection notebook. |
-| `anchor_cosine_distance` | `1 - anchor_similarity`, `[0, 2]`, also provided because the request mentions cosine distance. |
-| `duration` | Decoded utterance frame count / sample rate, in seconds. |
-| `lid_predictions` | Separate ECAPA VoxLingua107, local Whisper medium, and MMS1024 predictions with confidence and top five languages. Uses the first 30 seconds. |
-| `lid_group` | Notebook observed + linguistic language group, model matches, vote counts, expected-language verdict, and missing-signal information. |
-| `predicted_synthetic_risk_scores` | `svm`, `weighted`, and `logistic` scores in `[0, 1]`, using the supplied production artifacts and bypass-refusal features. |
-| `predicted_synthetic_risk_verdict` | Boolean OR of the three strict cutoff comparisons below; `null` on unavailable extraction. |
-| `reference_english_prompt` | English Google translation of the provided reference. |
-| `hypothesis_transcript_in_target_language` | Whisper transcription, using the target language hint. |
-| `hypothesis_transcript_in_english` | English Google translation of the generated transcript. |
-| `wer`, `cer` | NFC → English NeMo FST → source punctuation/case/whitespace rules → edit rate, capped at 1. Lower is better. |
-| `semantic_similarity` | MiniLM cosine mapped as `(cosine + 1) / 2`, in `[0, 1]`. Higher is better. |
+| Speaker embeddings | Original seed/utterance file; Torchaudio loading, mono averaging, Torchaudio resampling to 16 kHz, first 30 seconds, peak division by `max(abs(audio)) + 1e-8`, ECAPA `encode_batch` with relative lengths. Unsupported formats fall back to decoding the original with bundled FFmpeg before the same preprocessing. |
+| OpenAI transcription | Original utterance converted directly by FFmpeg to a temporary mono 16 kHz PCM16 WAV; one whole-file request with `model="whisper-1"` and language hint. No prompt, explicit temperature, or explicit response format. Response text is preserved. |
+| DF confidence | Original utterance converted to a temporary mono 16 kHz PCM16 WAV, then analyzed with the bundled feature generator using bypass-refusal and forced pause statistics. All three classifiers use these features. |
+| Language identification | Original utterance, first 30 seconds; ECAPA VoxLingua107, Whisper medium, and MMS1024. |
+| WER/CER | English reference and generated English hypothesis: NFC, English NeMo FST, then case/punctuation/whitespace cleanup and JiWER edit rates. |
+| Semantic score | Original English strings passed directly to MiniLM, without NFC/FST normalization or whitespace trimming; cosine mapped by `(cosine + 1) / 2`. |
 
-`wer_raw` and `cer_raw` preserve conventional edit rates, which can exceed 1. `text_metrics` includes normalized texts, unbounded rates, raw semantic cosine, and normalization/model versions. Semantic embeddings use the NFC English texts, preserving punctuation and number wording, as in the source std_v3 calculation. An empty normalized reference produces undefined rates and a partial result. Explicit `--normalizer basic` omits FST and is labeled in the output; the default is strict FST with no silent substitute.
+Original recordings are preserved. Saved `_processed.wav` copies are not selected by audio regression tests. OpenAI uploads are not chunked: files exceeding the service upload limit fail. Custom retries default to three retries with exponential backoff and up to 10% jitter; configure `TRANSCRIBE_MAX_RETRIES`, `OPENAI_WHISPER_BASE_DELAY` (default 1 second), and `OPENAI_WHISPER_MAX_DELAY` (default 60 seconds). SDK retries are disabled; each retry rewinds the upload.
 
-Synthetic cutoffs use **strict `>`**, exactly as requested:
+Google translates the reference and the generated transcript separately to English. Hypothesis translation detects the source language independently for non-English targets. English inputs pass through unchanged. Missing credentials or provider failures produce unavailable stages; configured OpenAI failures do not silently switch to local ASR.
 
-| Model | Cutoff |
-| --- | ---: |
-| SVM v1.2 | 0.5683 |
-| Weighted v1 | 0.5262 |
-| Logistic v1.1 | 0.5828 |
+## Outputs
 
-The requested `--bypass-error` pathway corresponds to `--bypass-refusal` in the supplied feature generator: relaxed refusal gates plus forced pause statistics. The nested `synthetic` output preserves raw features, feature-availability flags, acoustic quality, extraction confidence, calibration, thresholds, and per-model threshold decisions. Extraction confidence is distinct from the classifier scores. Very short or silent audio retains the source's bypass behavior; see [synthetic provenance](docs/synthetic_provenance.md).
+| Field | Meaning |
+| --- | --- |
+| `seed_embedding`, `utterance_embedding` | Raw 192-dimensional ECAPA vectors. |
+| `seed_embedding_cache_hit` | Whether a persisted seed vector was reused. |
+| `anchor_similarity`, `anchor_cosine_distance` | Speaker cosine in `[-1, 1]` and `1 - cosine`. |
+| `duration` | Original decoded utterance duration in seconds. |
+| `lid_predictions`, `lid_group` | Model predictions, accepted language group, votes, verdict, and missing evidence. |
+| `predicted_synthetic_risk_scores` | `weighted`, `logistic`, and `svm` confidence values in `[0, 1]`. |
+| `predicted_synthetic_risk_verdict` | Boolean OR: SVM > 0.5683, weighted > 0.5262, or logistic > 0.5828. Equality does not trigger a flag. |
+| `reference_english_prompt` | English reference translation. |
+| `hypothesis_transcript_in_target_language`, `hypothesis_transcript_in_english` | Generated transcription and its English translation. |
+| `wer`, `cer` | Edit rates capped at 1. |
+| `wer_raw`, `cer_raw` | Unbounded edit rates; these correspond to std_v3 database WER/CER conventions. |
+| `semantic_score` | Standardized cosine in `[0, 1]`; higher means closer. No `semantic_similarity` or raw semantic cosine output. |
 
-The GitHub commit adds Google Speech audio-language detection, while the actual group predicates are in notebook cells 1 and 23. The original verdict uses a Google Speech vote in addition to the three local models. Google **Translate** credentials are not treated as an audio-language prediction. Here the verdict is computed when the missing Google Speech vote cannot change it; otherwise it is `Insufficient-LID-evidence`, with a `null` boolean and a partial result. The complete accepted-language group and all three model predictions are still returned. See [LID provenance](docs/lid_provenance.md). A caller that already has a Google Speech prediction can use `LIDEnsemble.predict(..., google_language="en")` or `evaluate_language_group(...)` directly.
+Nested `synthetic` and `text_metrics` expose features, availability, quality, thresholds, normalized edit-rate texts, and model/algorithm versions. Empty normalized references give undefined WER/CER; blank semantic references give undefined semantic scores.
 
-## Artifacts and model downloads
+`status` is `complete` or `partial`; inspect `errors` and `stages` for the cause. Non-strict analysis returns partial results. Python strict mode raises `PipelineError` with the saved result in `.result`; CLI `--strict` saves output and exits 2 for partial analysis. Invalid inputs exit 1.
 
-`CROWS_CACHE_DIR` or `Config.cache_dir` selects the artifact directory; otherwise it uses the OS user cache (`~/Library/Caches/crows-multilingual` on macOS). Neural model weights download on first use and are not included in Git. The default models have been verified with real local inference; see [validation results](docs/validation.json).
+Language grouping follows the source notebook. A missing Google Speech audio-LID vote can make the verdict indeterminate; Google Translate credentials do not supply that vote. See [LID provenance](docs/lid_provenance.md).
 
-```text
-cache/
-  artifacts.sqlite3                 # Audio metadata, vectors, features, LID, ASR, translations, metrics
-  locks/                            # Per-content process locks
-  models/huggingface/                # Pinned SpeechBrain and MMS snapshots
-  models/speechbrain/                # Local model materialization
-  models/whisper/                    # Whisper weights
-  models/sentence_transformers/      # Pinned MiniLM weights
-  models/fst/                       # Compiled English normalization grammars
-  models/text_embeddings.sqlite3    # Cached MiniLM text vectors
-```
-
-The SQLite `artifacts` table stores `{kind, cache_key, payload_json, created_at}`. Filter `kind='speaker_embedding'` for seed/utterance vectors, `synthetic` for features and scores, and `audio_metadata` for duration/sample rate/channels. `profile_seeds` links each profile and seed content to its embedding artifact; `analyses` stores every complete or partial run. There is no pre-existing database requirement.
-
-Embedding keys include audio SHA-256 and model identity. The same unchanged seed is computed once across profiles/processes; replacing the audio or changing the model computes a new vector. Per-key locks prevent concurrent duplicate computation. Successful artifacts survive restarts. Failed stages retry on subsequent calls; model versions and synthetic asset hashes participate in cache keys.
-
-On another machine, prefetch models before running offline:
+## Tests and database fixtures
 
 ```bash
-crows-multilingual prefetch --include-local-asr
-# When OpenAI provides ASR, only local embedding/LID/semantic/FST models are needed:
-crows-multilingual prefetch
-```
-
-These downloads total several GB. After prefetch, local audio stages and local transcription work offline. Uncached Google translations and OpenAI transcription need network access. Audio decoding supports WAV/FLAC/MP3 through libsndfile and WebM/Opus/M4A/etc. using the bundled `imageio-ffmpeg` binary; system FFmpeg is unnecessary.
-
-## Recreate the environment or install elsewhere
-
-```bash
-./setup.sh
-source .venv/bin/activate
-```
-
-Python 3.11 or 3.12 is supported. On macOS, the script uses Miniforge/conda-forge to create a private `.runtime` containing Python 3.11 and Pynini/OpenFst, then creates a normal `.venv` with access to that runtime. The remaining Python dependencies are installed into `.venv`. Keep both directories together; neither is shipped in the wheel. Miniforge is required for this bootstrap because NeMo's native Pynini dependency has no macOS pip wheel. [Upstream installation guidance](https://github.com/NVIDIA/NeMo-text-processing/blob/main/README.md).
-
-On Linux x86_64, `setup.sh` creates a regular Python 3.11 venv and pip installs the dependencies, including the Pynini wheel. Set `PYTHON=/path/to/python3.12` if desired. Other platforms need a compatible Pynini/OpenFst installation; the script will report installation failures.
-
-`requirements.lock.txt` records the versions verified in this Python 3.11 environment. The installable package also contains complete dependency declarations:
-
-```bash
-python -m pip install .
-# Or install the built wheel from dist/ into a compatible environment.
-```
-
-Torch and torchaudio are matched at 2.5.1, with compatible SpeechBrain/Transformers versions. Synthetic inference reads safe NumPy/JSON assets; the original SVM joblib is retained for provenance and is not unpickled at runtime. No imports refer to the original experiment repositories.
-
-## Verification and sources
-
-```bash
-python -m pytest -q
+python -m pytest -q                  # Offline checks; audio regressions skipped by default
 python -m pip check
-python -m build
 ```
 
-Tests cover source-conformant synthetic scores, strict threshold equality/OR behavior, language grouping with missing votes, Unicode/FST rules, metric bounds, seed content invalidation and concurrent reuse, missing-credential retry, independent reference/hypothesis translation, and Whisper API upload chunking. Real local inference additionally verified the 192-dimensional speaker vector, all three LID models, Whisper large-v2, and NeMo/MiniLM. `examples/local_smoke_result.json` contains a real local run; OpenAI/Google live calls were not exercised because credentials were unset.
+Local fixture users (excluded from Git) contain original audio, seed audio, `seed_embedding.json`, and per-recording text/score files plus `expected.json`. Offline tests verify exported files and verdict thresholds. Live regression tests analyze each selected audio once, reuse persistent model weights, and share the result across 17 independent checks. Audio artifacts use a fresh temporary cache so saved expectations cannot be substituted for computed outputs.
 
-- [Synthetic feature and model provenance](docs/synthetic_provenance.md)
-- [LID groups, model revisions, and commit provenance](docs/lid_provenance.md)
-- [NFC/FST and semantic calculation provenance](docs/text_metrics_provenance.md)
-- [Referenced GitHub commit](https://github.com/PSDN-AI/post-processing/commit/139e78f95046b6eadc86572df5eb81974cb06e97)
+After loading `.env` and selecting the model cache, run all checks for one recording:
+
+```bash
+CROWS_RUN_USER_AUDIO_TESTS=1 python -m pytest tests/test_user_audio_regression.py \
+  -k '1cd4fa1d-e61a-49c3-b160-b7c52b99c908 and 29fc99af-90f7-4fd3-a21d-11c3816655c9' \
+  -v --log-cli-level=INFO --tb=short
+```
+
+Select a whole user with `-k '1cd4fa1d-e61a-49c3-b160-b7c52b99c908'`; omit `-k` for all available local fixture users. These runs make live provider calls and can incur charges. Exact transcript comparisons can fail when provider outputs differ from the saved database text, even when every processing stage succeeds.
+
+| Comparison | Tolerance |
+| --- | --- |
+| Three DF confidences | Absolute 0.01 |
+| Anchor similarity | Relative 0.01; no absolute tolerance |
+| WER / CER / semantic score | Absolute 0.05 / 0.1 / 0.05 |
+| Duration | Absolute 0.1 second |
+| Seed embedding | Absolute and relative 0.0001 |
+| Text, identity, status, verdict | Exact |
+
+To export fixtures for an existing `tests/<user_id>/<language>/<file_id>` audio tree:
+
+```bash
+python tools/export_test_references.py tests/<user_id>
+```
+
+The exporter reads PostgreSQL using `psql` and `PG*` environment variables (local analysis database defaults). It joins files to scripts and speaker embeddings and exports the user's seed vector. Missing values are preserved as JSON nulls; export itself does not remove incomplete recordings. Keep only complete database records in local fixture sets. User fixture directories are excluded from Git; an ordinary checkout skips fixture-dependent tests when these folders are absent.
+
+Fixture verdicts preserve the original requested expression: SVM > 0.5683 OR weighted > 0.5262 OR weighted > 0.5828. Runtime verdicts use the logistic third condition documented above. These expressions can differ. Database std_v3 semantic values may also use raw cosine rather than the framework's standardized score; confirm provenance when comparing them.
+
+## Caching and provenance
+
+The cache stores `artifacts.sqlite3`, per-key locks, downloaded model snapshots, compiled grammars, and text embeddings under `models/`. Keys include audio/text content and model/preprocessing identities. Changed preprocessing invalidates previous results. Successful stages persist across runs; failed stages retry. Neural weights, credentials, environments, and generated artifacts are excluded from Git.
+
+- [Synthetic feature/model provenance](docs/synthetic_provenance.md)
+- [Language grouping/model provenance](docs/lid_provenance.md)
+- [Text metric provenance](docs/text_metrics_provenance.md)
+
+Historical validation files in `docs/` and `examples/` record their original runs; current tests define the updated behavior.

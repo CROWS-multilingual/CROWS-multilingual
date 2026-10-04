@@ -4,15 +4,17 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import shutil
+import subprocess
+import time
 import tempfile
 from functools import partial
 from pathlib import Path
 
-import soundfile as sf
 from filelock import FileLock
 
-from .audio import load_audio
+from .audio import ffmpeg_executable, load_audio
 from .config import Config
 
 
@@ -35,6 +37,8 @@ class WhisperTranscriber:
     @property
     def cache_identity(self) -> str:
         model = "whisper-1" if self.backend == "openai" else self.config.local_whisper_model
+        if self.backend == "openai":
+            return f"transcription-v3:openai:{model}:ffmpeg-mono16k-pcm16:whole-file:api-defaults:no-prompt"
         return f"transcription-v2:{self.backend}:{model}:300s-mono-16k:temperature0:no-reference-prompt"
 
     def load(self) -> None:
@@ -47,7 +51,7 @@ class WhisperTranscriber:
                 from openai import OpenAI
 
                 self._client = OpenAI(timeout=self.config.api_timeout_seconds,
-                                      max_retries=self.config.api_max_retries)
+                                      max_retries=0)
         elif self._model is None:
             import whisper
 
@@ -66,14 +70,15 @@ class WhisperTranscriber:
     def transcribe(self, audio_filepath: str | Path, target_language: str) -> dict:
         import whisper
 
-        language_hint = {"cmn": "zh"}.get(target_language, target_language)
+        language_code = target_language.split("-")[0]
+        language_hint = {"cmn": "zh"}.get(language_code, language_code)
         local_hint = {"jv": "jw"}.get(language_hint, language_hint)
         if local_hint not in whisper.tokenizer.LANGUAGES:
             raise ProviderUnavailable(f"Whisper does not support target language {target_language}")
         self.load()
         # Shared decoder supports formats Whisper's system-ffmpeg loader cannot.
-        waveform, sr = load_audio(audio_filepath, target_sr=16_000)
         if self.backend == "local":
+            waveform, _ = load_audio(audio_filepath, target_sr=16_000)
             response = self._model.transcribe(
                 waveform, language=local_hint, task="transcribe", temperature=0.0,
                 fp16=self.config.device.startswith("cuda"),
@@ -81,21 +86,32 @@ class WhisperTranscriber:
             return {"text": response["text"].strip(), "backend": "local",
                     "model": self.config.local_whisper_model,
                     "language": response.get("language", target_language)}
-        # 300 seconds of 16k mono PCM16 is <10MB; Whisper API limits uploads to 25MB.
-        texts = []
+        # Match the source preprocessor: FFmpeg directly produces a whole PCM16 WAV.
         with tempfile.TemporaryDirectory(prefix="crows-whisper-") as tmp:
-            chunk_frames = 300 * sr
-            for start in range(0, len(waveform), chunk_frames):
-                path = Path(tmp) / f"chunk-{start}.wav"
-                sf.write(path, waveform[start:start + chunk_frames], sr, subtype="PCM_16")
-                with path.open("rb") as audio_file:
-                    response = self._client.audio.transcriptions.create(
-                        file=audio_file, model="whisper-1", language=language_hint,
-                        response_format="json", temperature=0.0,
-                    )
-                texts.append(response.text.strip())
-        return {"text": " ".join(texts), "backend": "openai", "model": "whisper-1",
-                "language": target_language, "language_hint": language_hint, "chunk_count": len(texts)}
+            path = Path(tmp) / f"{Path(audio_filepath).stem}_processed.wav"
+            subprocess.run(
+                [ffmpeg_executable(), "-nostdin", "-y", "-i", str(audio_filepath),
+                 "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(path)],
+                check=True, capture_output=True,
+            )
+            with path.open("rb") as audio_file:
+                for attempt in range(self.config.whisper_max_retries + 1):
+                    try:
+                        # Rewind so a retry sends the complete file, even after consumption.
+                        audio_file.seek(0)
+                        response = self._client.audio.transcriptions.create(
+                            file=audio_file, model="whisper-1", language=language_hint,
+                        )
+                        break
+                    except Exception:
+                        if attempt == self.config.whisper_max_retries:
+                            raise
+                        delay = min(self.config.whisper_base_delay * (2 ** attempt),
+                                    self.config.whisper_max_delay)
+                        time.sleep(delay + random.uniform(0, 0.1 * delay))
+        return {"text": response.text, "backend": "openai", "model": "whisper-1",
+                "language": target_language, "language_hint": language_hint, "chunk_count": 1}
+
 
 
 class GoogleTranslator:

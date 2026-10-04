@@ -12,3 +12,11 @@ build/
 dist/
 *.sqlite3*
 *.lock
+.DS_Store
+artifacts/
+psdn-yash-4f622e1cc0e8.json
+*_processed.wav
+**/df_audio_comparison.json
+
+# User audio/reference fixtures are local only.
+tests/*-*-*-*-*/

@@ -1,11 +1,14 @@
 """Golden outputs captured from the supplied production code and artifacts."""
 
 import json
+import subprocess
 
 import numpy as np
 import pytest
 import soundfile as sf
 
+from crows_multilingual.audio import ffmpeg_executable
+from crows_multilingual._vendor import synthetic_features as generator
 from crows_multilingual.synthetic import SyntheticRiskScorer, THRESHOLDS, synthetic_verdict
 
 
@@ -71,9 +74,19 @@ def test_features_match_reference_bypass_refusal_for_short_audio(scorer, tmp_pat
     assert result["available"] is True
     # NumPy 1.x/2.x FFT/filter arithmetic shifts this modulation statistic by
     # roughly 2e-5 relative while all other features agree to <1e-8.
-    assert result["features"] == pytest.approx(expected, rel=3e-5, abs=1e-8)
-    assert result["predicted_synthetic_risk_verdict"] is True
-    assert result["threshold_exceeded"] == {"svm": False, "weighted": False, "logistic": True}
+    params = generator.relaxed_params(generator.SyntheticSpeechParams(),
+                                      bypass_refusal=True, force_pause_stats=True)
+    # Preserve the original float-audio golden check for the feature algorithm.
+    assert generator.process_path(str(audio), params)["raw"] == pytest.approx(expected, rel=3e-5, abs=1e-8)
+    converted = tmp_path / "reference_processed.wav"
+    subprocess.run([ffmpeg_executable(), "-y", "-i", str(audio), "-acodec", "pcm_s16le",
+                    "-ar", "16000", "-ac", "1", str(converted)], check=True, capture_output=True)
+    reference = generator.process_path(str(converted), params)
+    assert result["features"] == pytest.approx(reference["raw"], abs=1e-10)
+    expected_scores = scorer.score_features(reference["raw"])
+    assert result["predicted_synthetic_risk_scores"] == pytest.approx(expected_scores, abs=1e-10)
+    assert result["predicted_synthetic_risk_verdict"] is synthetic_verdict(expected_scores)
+    assert result["threshold_exceeded"] == {k: expected_scores[k] > v for k, v in THRESHOLDS.items()}
     assert result["quality"]["bypass_refusal"] is True
     assert result["quality"]["force_pause_stats"] is True
     assert result["quality"]["analysis_sample_rate"] == sr

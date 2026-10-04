@@ -50,8 +50,21 @@ class TextMetricsTests(unittest.TestCase):
         self.assertEqual(result["wer"], 0.0)
         self.assertEqual(result["cer"], 0.0)
         self.assertEqual(result["normalization_backend"], "basic")
-        # Semantic inputs preserve punctuation/case but compose NFC.
-        self.assertEqual(self.model.calls[0][0], "CAFÉ: don’t take twenty-five / apples…")
+        # Semantic inputs are passed through exactly, including Unicode and whitespace.
+        self.assertEqual(self.model.calls[0], [reference, hypothesis])
+        self.assertEqual(result["semantic_text_normalization"], "none")
+        self.assertNotIn("semantic_similarity", result)
+        self.assertNotIn("semantic_cosine", result)
+
+    def test_semantic_cache_distinguishes_unicode_and_whitespace(self) -> None:
+        raw = "  CAFE\u0301  "
+        composed = "CAFÉ"
+        self.metrics.compare(raw, composed)
+        self.assertEqual(self.model.calls[0], [raw, composed])
+        self.metrics.compare(raw, composed)
+        self.assertEqual(len(self.model.calls), 1)
+        identity = json.loads(self.metrics.cache_identity)
+        self.assertEqual(identity["semantic_text_normalization"], "none:raw-text-v2")
 
     def test_wer_cer_preserve_insertions_and_bounded_outputs(self) -> None:
         result = self.metrics.compare("a", "a b c d")
@@ -67,7 +80,7 @@ class TextMetricsTests(unittest.TestCase):
 
     def test_empty_reference_is_undefined_without_loading_models(self) -> None:
         result = self.metrics.compare(" \n", "spoken words")
-        for key in ("wer", "cer", "wer_bounded", "cer_bounded", "semantic_similarity", "semantic_cosine"):
+        for key in ("wer", "cer", "wer_bounded", "cer_bounded", "semantic_score"):
             self.assertIsNone(result[key])
         self.assertEqual(self.model.calls, [])
 
@@ -83,10 +96,9 @@ class TextMetricsTests(unittest.TestCase):
                 metrics = TextMetrics(Path(temp), normalize_backend="basic")
                 metrics._sentence_model = FakeSentenceModel({"alpha": (1.0, 0.0), "beta": target})
                 result = metrics.compare("alpha", "beta")
-                self.assertAlmostEqual(result["semantic_cosine"], raw_cosine)
-                self.assertAlmostEqual(result["semantic_similarity"], bounded)
-                self.assertGreaterEqual(result["semantic_similarity"], 0)
-                self.assertLessEqual(result["semantic_similarity"], 1)
+                self.assertAlmostEqual(result["semantic_score"], bounded)
+                self.assertGreaterEqual(result["semantic_score"], 0)
+                self.assertLessEqual(result["semantic_score"], 1)
 
     def test_semantic_cache_persists_between_instances_and_deduplicates(self) -> None:
         first = self.metrics.compare("same text", "same text")
