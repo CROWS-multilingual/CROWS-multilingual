@@ -1,0 +1,65 @@
+name: Linux package checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    env:
+      PYTHON: python
+      CROWS_RUN_USER_AUDIO_TESTS: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements.lock.txt
+      - name: Install Linux audio libraries and CPU Torch
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsndfile1 libgomp1
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install and diagnose package
+        run: ./setup.sh
+      - name: Check dependencies, code, and tests
+        run: |
+          .venv/bin/python -m pip check
+          .venv/bin/ruff check src tests/*.py tools/*.py
+          .venv/bin/python -m pytest -q
+      - name: Build and smoke-test installed wheel
+        run: |
+          .venv/bin/python -m build
+          .venv/bin/python -m pip install --force-reinstall --no-deps dist/*.whl
+          cd /tmp
+          "$GITHUB_WORKSPACE/.venv/bin/python" - <<'PY'
+          from importlib.resources import files
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import numpy as np
+          import soundfile as sf
+          from crows_multilingual.audio import audio_metadata, ffmpeg_executable
+          from crows_multilingual.synthetic import SyntheticRiskScorer
+
+          assert files('crows_multilingual').joinpath('assets/language_groups.json').is_file()
+          assert Path(ffmpeg_executable()).is_file()
+          with TemporaryDirectory() as tmp:
+              path = Path(tmp) / 'audio.wav'
+              sf.write(path, np.zeros(16000), 16000)
+              assert audio_metadata(path)['duration'] == 1
+              result = SyntheticRiskScorer().analyze(path)
+              assert result['quality']['analysis_sample_rate'] == 16000
+          PY

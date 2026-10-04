@@ -11,6 +11,16 @@ cd CROWS-multilingual
 source .venv/bin/activate
 ```
 
+Linux installation (Ubuntu x86_64):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3-venv libsndfile1 libgomp1
+PYTHON=python3.11 ./setup.sh  # Use python3.12 if that is your installed version.
+```
+
+Use a supported Python interpreter already installed on the machine. For CPU-only Linux, install matching CPU Torch/torchaudio wheels into `.venv` before setup to avoid downloading CUDA dependencies. System FFmpeg is unnecessary; `imageio-ffmpeg` provides the decoder. Linux ARM requires compatible native dependency wheels and is not covered by the Ubuntu x86_64 workflow.
+
 Python 3.11–3.12 is supported. On macOS, install Miniforge first: setup creates a private `.runtime` for Python/Pynini and a `.venv` that uses it. Keep both directories together. Linux x86_64 uses Python 3.11 and pip wheels. Other platforms need compatible Pynini/OpenFst dependencies. `requirements.lock.txt` records the verified environment; `python -m pip install .` installs the package into an existing compatible environment.
 
 For hosted transcription and English translation, populate `.env` from `.env.example`:
@@ -149,3 +159,5 @@ The cache stores `artifacts.sqlite3`, per-key locks, downloaded model snapshots,
 - [Text metric provenance](docs/text_metrics_provenance.md)
 
 Historical validation files in `docs/` and `examples/` record their original runs; current tests define the updated behavior.
+
+[Linux CI](.github/workflows/linux.yml) checks Ubuntu x86_64 on Python 3.11 and 3.12: setup/doctor, dependency consistency, lint, offline tests, distribution builds, and installed-wheel audio/DF smoke tests. Live API calls and large neural-model downloads are excluded from CI.
