@@ -119,7 +119,7 @@ python -m pytest -q                  # Offline checks; audio regressions skipped
 python -m pip check
 ```
 
-Local fixture users (excluded from Git) contain original audio, seed audio, `seed_embedding.json`, and per-recording text/score files plus `expected.json`. Offline tests verify exported files and verdict thresholds. Live regression tests analyze each selected audio once, reuse persistent model weights, and share the result across 17 independent checks. Audio artifacts use a fresh temporary cache so saved expectations cannot be substituted for computed outputs.
+Local fixture users (excluded from Git) contain original audio, seed audio, `seed_embedding.json`, and per-recording text/score files plus `expected.json`. Offline tests verify exported files and verdict thresholds. Live regression tests analyze each selected audio once, reuse persistent model weights, and share the result across 16 independent checks. Audio artifacts use a fresh temporary cache so saved expectations cannot be substituted for computed outputs.
 
 After loading `.env` and selecting the model cache, run all checks for one recording:
 
@@ -129,7 +129,7 @@ CROWS_RUN_USER_AUDIO_TESTS=1 python -m pytest tests/test_user_audio_regression.p
   -v --log-cli-level=INFO --tb=short
 ```
 
-Select a whole user with `-k '1cd4fa1d-e61a-49c3-b160-b7c52b99c908'`; omit `-k` for all available local fixture users. These runs make live provider calls and can incur charges. Exact transcript comparisons can fail when provider outputs differ from the saved database text, even when every processing stage succeeds.
+Select a whole user with `-k '1cd4fa1d-e61a-49c3-b160-b7c52b99c908'`; omit `-k` for all available local fixture users. These runs make live provider calls and can incur charges. Generated target-language transcripts are not compared directly. Expected and generated English hypotheses are embedded using all-MiniLM-L6-v2 and require raw cosine similarity >= 0.95. Reference text comparisons remain exact.
 
 | Comparison | Tolerance |
 | --- | --- |
@@ -137,13 +137,28 @@ Select a whole user with `-k '1cd4fa1d-e61a-49c3-b160-b7c52b99c908'`; omit `-k` 
 | Anchor similarity | Relative 0.01; no absolute tolerance |
 | WER / CER / semantic score | Absolute 0.05 / 0.1 / 0.05 |
 | Duration | Absolute 0.1 second |
-| Seed embedding | Absolute and relative 0.0001 |
-| Text, identity, status, verdict | Exact |
+| Seed embedding | Raw cosine similarity >= 0.95 |
+| English hypothesis | MiniLM embedding raw cosine similarity >= 0.95 |
+| Reference text, identity, status, verdict | Exact |
 
 To export fixtures for an existing `tests/<user_id>/<language>/<file_id>` audio tree:
 
 ```bash
 python tools/export_test_references.py tests/<user_id>
+```
+
+For a new input user directory, copy it into `tests/`, fetch metadata, and remove incomplete recording copies:
+
+```bash
+./test_inputs/fetch_metadata_clean_missing_audio.sh test_input/<user_id>
+```
+
+The source directory is preserved. The destination must not already exist. Future users are automatically discovered by both fixture and audio regression tests. A `metadata_cleanup_report.json` records the retained count and removed IDs. Missing database rows, null values, and blank requested text fields are removed; zero numeric values remain valid. If the user seed embedding is missing/invalid, export stops before removing recordings.
+
+To refresh an existing test directory explicitly:
+
+```bash
+python tools/export_test_references.py tests/<user_id> --clean-missing
 ```
 
 The exporter reads PostgreSQL using `psql` and `PG*` environment variables (local analysis database defaults). It joins files to scripts and speaker embeddings and exports the user's seed vector. Missing values are preserved as JSON nulls; export itself does not remove incomplete recordings. Keep only complete database records in local fixture sets. User fixture directories are excluded from Git; an ordinary checkout skips fixture-dependent tests when these folders are absent.

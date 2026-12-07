@@ -9,11 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('export_test_references', ROOT / 'tools/export_test_references.py')
 exporter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(exporter)
-USERS = [ROOT / 'tests' / user_id for user_id in (
-    '1c30d8ec-1421-489f-82bb-0b272f5cdc55',
-    '1cd4fa1d-e61a-49c3-b160-b7c52b99c908',
-)]
-USERS = [user for user in USERS if user.is_dir()]
+USERS = sorted(user for user in (ROOT / 'tests').glob('*-*-*-*-*')
+               if user.is_dir() and (user / 'seed_embedding.json').is_file())
 
 
 @pytest.mark.parametrize('weighted,svm,logistic,expected', [
@@ -32,7 +29,7 @@ def test_requested_verdict_thresholds(weighted, svm, logistic, expected):
     }) == expected
 
 
-@pytest.mark.parametrize('directory', [d for user in USERS for d in exporter.recording_directories(user)], ids=lambda d: f'{d.parent.name}/{d.name}')
+@pytest.mark.parametrize('directory', [d for user in USERS for d in exporter.recording_directories(user)], ids=lambda d: f'{d.parent.parent.name}/{d.parent.name}/{d.name}')
 def test_exported_reference_files(directory):
     expected = json.loads((directory / 'expected.json').read_text(encoding='utf-8'))
     assert all(value is not None for value in expected.values())

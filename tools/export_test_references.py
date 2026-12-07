@@ -7,6 +7,7 @@ Null text values are recorded in expected.json and written as empty text files.
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 from uuid import UUID
@@ -62,13 +63,13 @@ def fetch(root, directories):
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SELECT json_build_object(
  'files', (SELECT json_agg(row_to_json(r)) FROM (
-  SELECT f.id, s.id AS script_found, e.file_id AS embedding_found,
+  SELECT requested.id, s.id AS script_found, e.file_id AS embedding_found,
    s.content, s.content_retranslate_en, f.spoken_native, f.spoken_english,
    f.wer_std_v3, f.cer_std_v3, f.semantic_score_std_v3,
    f.v1_weighted_df_confidence, f.v1_1_logistic_df_confidence,
    f.v1_2_svm_df_confidence, f.duration, e.anchor_similarity
   FROM (VALUES {ids}) requested(id)
-  JOIN public.files f ON f.id = requested.id
+  LEFT JOIN public.files f ON f.id = requested.id
   LEFT JOIN public.scripts s ON s.id = f.script_id
   LEFT JOIN public.speechbrain_spkrec_ecapa_voxceleb_embeddings_v2 e ON e.file_id = f.id
  ) r),
@@ -91,18 +92,21 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf-8')
 
 
-def export(root):
+def export(root, clean_missing=False):
     directories = recording_directories(root)
     data = fetch(root, directories)
     rows = data['files'] or []
     by_id = {row['id']: row for row in rows}
     if len(rows) != len(directories) or set(by_id) != {d.name for d in directories}:
         raise ValueError('Missing or duplicate database file/embedding rows')
-    if any(row['script_found'] is None for row in rows):
+    if not clean_missing and any(row['script_found'] is None for row in rows):
         raise ValueError('Missing script row')
     if len(data['seeds'] or []) != 1:
         raise ValueError('Expected exactly one seed embedding')
     seed = json.loads(data['seeds'][0])
+    if not isinstance(seed, list) or len(seed) != 192 or any(v is None for v in seed):
+        raise ValueError('Missing or invalid seed embedding')
+    removed = []
     # Validate everything before writing any fixtures.
     payloads = []
     for directory in directories:
@@ -111,7 +115,20 @@ def export(root):
         expected['predicted_synthetic_risk_verdict'] = verdict(row)
         expected['speaker_embedding_row_found'] = row['embedding_found'] is not None
         json.dumps(expected, allow_nan=False)
+        if clean_missing and (row['script_found'] is None
+                              or not expected['speaker_embedding_row_found']
+                              or any(value is None or (isinstance(value, str) and not value.strip())
+                                     for value in expected.values())):
+            removed.append(directory)
+            continue
         payloads.append((directory, expected))
+    if clean_missing:
+        write_json(root / 'metadata_cleanup_report.json', {
+            'user_id': root.name, 'retained': len(payloads), 'removed': len(removed),
+            'removed_recordings': [str(d.relative_to(root)) for d in removed],
+        })
+        for directory in removed:
+            shutil.rmtree(directory)
     write_json(root / 'seed_embedding.json', seed)
     for directory, expected in payloads:
         for key in TEXT_FIELDS:
@@ -127,5 +144,7 @@ def export(root):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('user_directory', type=Path)
+    parser.add_argument('--clean-missing', action='store_true',
+                        help='Remove recording folders with missing requested database values')
     args = parser.parse_args()
-    print(f'Exported references for {export(args.user_directory.resolve())} recordings')
+    print(f'Exported references for {export(args.user_directory.resolve(), clean_missing=args.clean_missing)} recordings')

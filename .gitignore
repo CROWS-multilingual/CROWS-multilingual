@@ -20,3 +20,5 @@ psdn-yash-4f622e1cc0e8.json
 
 # User audio/reference fixtures are local only.
 tests/*-*-*-*-*/
+test_input/*-*-*-*-*/
+test_inputs/*-*-*-*-*/

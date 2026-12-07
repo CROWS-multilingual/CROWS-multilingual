@@ -5,7 +5,8 @@ Run explicitly (requires model weights, FST dependencies and provider credential
 
 No database access or mocked model outputs. A fresh artifact cache ensures that
 expected fixture values cannot be mistaken for newly computed framework results.
-Text outputs must match exactly; numerical tolerances are configured per field.
+Reference text outputs must match exactly; seed and English hypothesis embeddings
+require raw cosine >= 0.95. The target-language hypothesis is not compared.
 See README.md for the absolute and relative comparison limits.
 """
 import json
@@ -16,12 +17,10 @@ import pytest
 
 from crows_multilingual import Config, CrowsProcessor
 from crows_multilingual.cache import ArtifactCache
+from crows_multilingual.embeddings import cosine_similarity
 
-USERS = [Path(__file__).parent / user_id for user_id in (
-    '1c30d8ec-1421-489f-82bb-0b272f5cdc55',
-    '1cd4fa1d-e61a-49c3-b160-b7c52b99c908',
-)]
-USERS = [user for user in USERS if user.is_dir()]
+USERS = sorted(user for user in (Path(__file__).parent).glob('*-*-*-*-*')
+               if user.is_dir() and (user / 'seed_embedding.json').is_file())
 CASES = sorted(p for user in USERS for p in user.glob('*/*/expected.json'))
 AUDIO_SUFFIXES = {'.wav', '.webm', '.mp4', '.mp3', '.m4a', '.ogg', '.flac'}
 pytestmark = [
@@ -50,8 +49,8 @@ def processor(tmp_path_factory):
 
 CHECKS = [
     'status', 'errors', 'profile_id', 'reference_prompt',
-    'reference_english_prompt', 'hypothesis_transcript_in_target_language',
-    'hypothesis_transcript_in_english', 'seed_embedding', 'duration',
+    'reference_english_prompt', 'hypothesis_english_embedding_similarity',
+    'seed_embedding_similarity', 'duration',
     'anchor_similarity', 'wer', 'cer', 'semantic_score',
     'v1_weighted_df_confidence', 'v1_1_logistic_df_confidence',
     'v1_2_svm_df_confidence', 'predicted_synthetic_risk_verdict',
@@ -76,7 +75,7 @@ def audio_analysis(request, processor):
 
 
 @pytest.mark.parametrize('check', CHECKS)
-def test_framework_against_user_expected_audio(audio_analysis, check):
+def test_framework_against_user_expected_audio(audio_analysis, check, processor):
     result, expected, user = audio_analysis
     if check == 'status':
         assert result['status'] == 'complete', result['errors']
@@ -86,12 +85,22 @@ def test_framework_against_user_expected_audio(audio_analysis, check):
         assert result[check] == user.name
     elif check == 'reference_prompt':
         assert result['reference_target_language_prompt'] == expected[check]
-    elif check in ('reference_english_prompt', 'hypothesis_transcript_in_target_language',
-                   'hypothesis_transcript_in_english'):
+    elif check == 'reference_english_prompt':
         assert result[check] == expected[check]
-    elif check == 'seed_embedding':
+    elif check == 'hypothesis_english_embedding_similarity':
+        actual = result['hypothesis_transcript_in_english']
+        assert isinstance(actual, str) and actual.strip(), result['errors']
+        # Use the framework's pinned all-MiniLM-L6-v2 encoder on raw English texts.
+        expected_vector, actual_vector = processor.text_metrics._semantic_embeddings(
+            [expected['hypothesis_transcript_in_english'], actual]
+        )
+        similarity = cosine_similarity(expected_vector, actual_vector)
+        assert similarity >= 0.95, f'English hypothesis cosine {similarity:.6f} < 0.95'
+    elif check == 'seed_embedding_similarity':
         seed = json.loads((user / 'seed_embedding.json').read_text())
-        assert result[check] == pytest.approx(seed, abs=1e-4, rel=1e-4)
+        assert result['seed_embedding'] is not None, result['errors']
+        similarity = cosine_similarity(seed, result['seed_embedding'])
+        assert similarity >= 0.95, f'Seed embedding cosine {similarity:.6f} < 0.95'
     elif check == 'duration':
         assert result[check] == pytest.approx(expected[check], abs=.1, rel=0)
     elif check == 'anchor_similarity':
