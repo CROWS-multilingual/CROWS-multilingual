@@ -5,7 +5,7 @@ Analyze an utterance against a seed voice and reference prompt. The Python API a
 ## Install and configure
 
 ```bash
-git clone https://github.com/PSDN-AI/CROWS-multilingual.git
+git clone https://github.com/CROWS-multilingual/CROWS-multilingual.git
 cd CROWS-multilingual
 ./setup.sh
 source .venv/bin/activate
